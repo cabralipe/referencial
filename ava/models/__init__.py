@@ -99,3 +99,5 @@ __all__ = [
     "ModeloAtaGT",
     "AtaReuniaoGT",
 ]
+
+from .plano_educacao import ConsultaPublicaPlano, ParticipanteConsultaPlano, SugestaoConsultaPlano

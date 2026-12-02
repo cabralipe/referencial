@@ -3,7 +3,7 @@
 <div class="d-flex flex-wrap align-items-start justify-content-between gap-3 mb-4">
     <div><h1 class="h2 mb-2">Plano de Educação</h1><p class="text-muted mb-0">Escolha uma categoria, entre na sala e comece a escrever.</p></div>
     <div class="d-flex gap-2 flex-wrap">
-        {% if e_admin_referencial %}<a class="btn btn-outline-secondary" href="{% url 'ava:gt_participantes' %}?municipio={{ cliente_atual.id }}&amp;ciclo={{ ciclo_atual.pk }}">Participantes</a>{% endif %}
+        {% if e_admin_referencial %}<a class="btn btn-outline-secondary" href="{% url 'ava:gt_participantes' %}?municipio={{ cliente_atual.id }}&amp;ciclo={{ ciclo_atual.pk }}">Participantes</a><a class="btn btn-outline-primary" href="{% url 'ava:gt_plano_gerir_consulta' ciclo_id=ciclo_atual.pk %}?municipio={{ cliente_atual.pk }}">Consulta pública</a>{% endif %}
         <a class="btn btn-primary" href="{% url 'ava:gt_exportar' %}?municipio={{ cliente_atual.id }}&amp;ciclo={{ ciclo_atual.pk }}">Exportar trabalho</a>
     </div>
 </div>

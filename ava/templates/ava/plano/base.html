@@ -13,6 +13,7 @@
     <p class="text-muted mb-4">{{ sala.ciclo.nome }} · Escreva com os demais participantes da sala.</p>
     <nav class="plano-tabs mb-4" aria-label="Sala de produção">
         <a class="{% if aba == 'tabela' %}active{% endif %}" href="{% url 'ava:gt_sala_trabalho' sala_id=sala.pk %}" {% if aba == 'tabela' %}aria-current="page"{% endif %}>Tabela</a>
+        {% if pode_ler %}<a href="{% url 'ava:gt_sala_trabalho' sala_id=sala.pk %}#sugestoes-publicas">Sugestões da consulta</a>{% endif %}
         {% if pode_ler %}<a class="{% if aba == 'exportar' %}active{% endif %}" href="{% url 'ava:gt_sala_documentos' sala_id=sala.pk %}" {% if aba == 'exportar' %}aria-current="page"{% endif %}>Exportar trabalho</a>{% endif %}
         {% if e_admin_referencial %}<a class="{% if aba == 'participantes' %}active{% endif %}" href="{% url 'ava:gt_sala_inscricoes' sala_id=sala.pk %}" {% if aba == 'participantes' %}aria-current="page"{% endif %}>Participantes</a>{% endif %}
     </nav>

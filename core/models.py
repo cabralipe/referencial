@@ -438,6 +438,70 @@ class TipoUsuarioCadastro(TenantModel):
                 raise ValidationError({"seguimento": "Apenas tipos de professor podem usar seguimento, exceto Profissional de Apoio (cursista)."})
 
 
+class AvisoAVA(TimeStampedModel):
+    """Campanha exibida uma vez por usuário no AVA."""
+
+    cliente = models.ForeignKey(Cliente, on_delete=models.PROTECT, null=True, blank=True)
+    titulo = models.CharField(max_length=160)
+    mensagem = models.TextField()
+    ativo = models.BooleanField(default=True)
+    solicitar_tipo_cadastro = models.BooleanField(default=False)
+    tipos_cadastro = models.ManyToManyField(TipoUsuarioCadastro, blank=True)
+    inicio = models.DateTimeField(null=True, blank=True)
+    fim = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "Aviso do AVA"
+        verbose_name_plural = "Avisos do AVA"
+
+    def __str__(self):
+        return self.titulo
+
+    def clean(self):
+        if self.inicio and self.fim and self.fim <= self.inicio:
+            raise ValidationError({"fim": "O fim deve ser posterior ao início."})
+
+
+class CampoAvisoAVA(models.Model):
+    class Tipo(models.TextChoices):
+        TEXTO = "texto", "Texto curto"
+        TEXTO_LONGO = "texto_longo", "Texto longo"
+        ESCOLHA = "escolha", "Lista de opções"
+
+    aviso = models.ForeignKey(AvisoAVA, on_delete=models.CASCADE, related_name="campos")
+    rotulo = models.CharField(max_length=160)
+    chave = models.SlugField(max_length=60)
+    tipo = models.CharField(max_length=12, choices=Tipo.choices, default=Tipo.TEXTO)
+    opcoes = models.TextField(blank=True, help_text="Uma opção por linha, para lista de opções.")
+    obrigatorio = models.BooleanField(default=True)
+    ordem = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ("ordem", "pk")
+        constraints = [models.UniqueConstraint(fields=["aviso", "chave"], name="uniq_campo_aviso_chave")]
+
+    def clean(self):
+        if self.tipo == self.Tipo.ESCOLHA and not self.opcoes.strip():
+            raise ValidationError({"opcoes": "Informe ao menos uma opção."})
+
+    def __str__(self):
+        return self.rotulo
+
+
+class RespostaAvisoAVA(models.Model):
+    aviso = models.ForeignKey(AvisoAVA, on_delete=models.CASCADE, related_name="respostas")
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    tipo_cadastro = models.ForeignKey(TipoUsuarioCadastro, on_delete=models.SET_NULL, null=True, blank=True)
+    dados = models.JSONField(default=dict)
+    respondido_em = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["aviso", "usuario"], name="uniq_resposta_aviso_usuario")]
+        verbose_name = "Resposta a aviso do AVA"
+        verbose_name_plural = "Respostas a avisos do AVA"
+
+
 class AuditLog(TenantModel):
     usuario_id = models.IntegerField(null=True, blank=True)
     entidade = models.CharField(max_length=150)

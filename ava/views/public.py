@@ -3,6 +3,11 @@ from django.contrib.auth.decorators import login_required
 from django.http import HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
+from django.db import transaction
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.utils import timezone
+from ava.avisos import RespostaAvisoForm, aviso_pendente
 
 from ava.models import Curso, MatriculaCurso, TrilhaFormativa
 from ava.services import InscricaoService
@@ -11,7 +16,7 @@ from ava.services.access_control import (
     filter_courses_for_user_by_eixo,
     user_can_access_course_by_eixo,
 )
-from core.models import Eixo
+from core.models import Eixo, RespostaAvisoAVA
 from core.models import Usuario
 
 
@@ -21,6 +26,36 @@ VISIBLE_ENROLLMENT_STATUSES = [
 ]
 
 CURSO_PPP_SLUG = "implementacao-referencial-curricular-ppp-2"
+
+
+@login_required
+@require_POST
+def responder_aviso(request, aviso_id):
+    destino = request.POST.get("next", "")
+    if not url_has_allowed_host_and_scheme(destino, allowed_hosts={request.get_host()}, require_https=request.is_secure()) or not destino.startswith("/ava/"):
+        destino = reverse("ava:catalogo")
+    with transaction.atomic():
+        aviso = aviso_pendente(request.user)
+        if aviso is None or aviso.pk != aviso_id:
+            return HttpResponseRedirect(destino)
+        form = RespostaAvisoForm(request.POST, aviso=aviso, user=request.user)
+        if not form.is_valid():
+            for field, erros in form.errors.items():
+                for erro in erros:
+                    messages.error(request, f"{form.fields[field].label}: {erro}" if field in form.fields else erro)
+            return HttpResponseRedirect(destino)
+        tipo = form.cleaned_data.get("tipo_cadastro")
+        if tipo:
+            request.user.tipo_cadastro = tipo
+            escola = form.cleaned_data.get("escola")
+            if escola:
+                request.user.escola = escola
+            request.user.area_atuacao_confirmada_em = timezone.now()
+            request.user.save(update_fields=["tipo_cadastro", "escola", "area_atuacao_confirmada_em"])
+        dados = {campo.chave: form.cleaned_data.get(f"campo_{campo.pk}", "") for campo in aviso.campos.all()}
+        RespostaAvisoAVA.objects.create(aviso=aviso, usuario=request.user, tipo_cadastro=tipo, dados=dados)
+    messages.success(request, "Informações registradas com sucesso.")
+    return HttpResponseRedirect(destino)
 
 def _next_or_catalogo(request):
     return request.POST.get("next") or request.META.get("HTTP_REFERER") or redirect("ava:catalogo").url

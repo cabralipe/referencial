@@ -7,6 +7,9 @@ from ava.views import plano_educacao as plano
 
 
 urlpatterns = [
+    path("consulta/<str:token>/", plano.consulta_entrada, name="gt_plano_consulta_entrada"),
+    path("consulta/<str:token>/apresentacao/", plano.consulta_apresentacao, name="gt_plano_consulta_apresentacao"),
+    path("admin/ciclos/<int:ciclo_id>/consulta/", plano.gerir_consulta, name="gt_plano_gerir_consulta"),
     # --- Lista geral e sala ---
     path("", plano.catalogo, name="gt_salas"),
     path("participantes/", plano.participantes, name="gt_participantes"),

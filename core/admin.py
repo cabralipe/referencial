@@ -9,7 +9,79 @@ from meb.services import deliver_admin_broadcast
 
 from .admin_mixins import ClienteScopedAdminMixin
 from .forms import ClienteTemaAdminForm, UsuarioChangeForm, UsuarioCreationForm
-from .models import AuditLog, Cliente, ClienteConfig, ClienteFeatureFlag, ClienteTema, Eixo, TipoUsuarioCadastro, Usuario
+from .models import AuditLog, AvisoAVA, CampoAvisoAVA, Cliente, ClienteConfig, ClienteFeatureFlag, ClienteTema, Eixo, RespostaAvisoAVA, TipoUsuarioCadastro, Usuario
+
+
+class CampoAvisoAVAInline(admin.TabularInline):
+    model = CampoAvisoAVA
+    extra = 1
+
+
+class AvisoAVAAdminForm(forms.ModelForm):
+    class Meta:
+        model = AvisoAVA
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean()
+        cliente = cleaned["cliente"] if "cliente" in cleaned else getattr(self.instance, "cliente", None)
+        tipos = cleaned.get("tipos_cadastro")
+        if tipos and (not cliente or tipos.exclude(cliente=cliente).exists()):
+            self.add_error("tipos_cadastro", "Os tipos devem pertencer ao município do aviso. Para todos, deixe a seleção vazia.")
+        return cleaned
+
+
+@admin.register(AvisoAVA)
+class AvisoAVAAdmin(ClienteScopedAdminMixin, admin.ModelAdmin):
+    form = AvisoAVAAdminForm
+    inlines = [CampoAvisoAVAInline]
+    list_display = ("titulo", "cliente", "ativo", "solicitar_tipo_cadastro", "created_at")
+    list_filter = ("ativo", "cliente")
+    search_fields = ("titulo", "mensagem")
+    filter_horizontal = ("tipos_cadastro",)
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs if self._is_super_admin(request) else qs.filter(cliente_id=self._get_request_cliente_id(request))
+
+    def has_add_permission(self, request):
+        return request.user.is_staff and request.user.role in {Usuario.Role.ADMIN_CLIENTE, Usuario.Role.SUPER_ADMIN}
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_add_permission(request) and self._belongs_to_cliente(request, obj)
+
+    def has_delete_permission(self, request, obj=None):
+        return self.has_change_permission(request, obj)
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_change_permission(request, obj)
+
+    def formfield_for_manytomany(self, db_field, request, **kwargs):
+        if db_field.name == "tipos_cadastro" and not self._is_super_admin(request):
+            kwargs["queryset"] = TipoUsuarioCadastro.raw_objects.filter(cliente_id=self._get_request_cliente_id(request), ativo=True, is_deleted=False)
+        return super().formfield_for_manytomany(db_field, request, **kwargs)
+
+
+@admin.register(RespostaAvisoAVA)
+class RespostaAvisoAVAAdmin(ClienteScopedAdminMixin, admin.ModelAdmin):
+    list_display = ("aviso", "usuario", "tipo_cadastro", "respondido_em")
+    readonly_fields = ("aviso", "usuario", "tipo_cadastro", "dados", "respondido_em")
+
+    def get_queryset(self, request):
+        qs = admin.ModelAdmin.get_queryset(self, request)
+        return qs if self._is_super_admin(request) else qs.filter(aviso__cliente_id=self._get_request_cliente_id(request))
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_staff and request.user.role in {Usuario.Role.ADMIN_CLIENTE, Usuario.Role.SUPER_ADMIN} and (obj is None or self._is_super_admin(request) or obj.aviso.cliente_id == self._get_request_cliente_id(request))
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class BroadcastMessageForm(ActionForm):

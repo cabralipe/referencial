@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from ava.data.pne_2026 import CATEGORIAS_PNE, ESTRATEGIAS_PNE
-from ava.models import CicloReferencial, InscricaoSalaGT, LinhaPlanoEducacao, SalaGT
+from ava.models import CicloReferencial, InscricaoSalaGT, LinhaPlanoEducacao, SalaGT, ConsultaPublicaPlano, ParticipanteConsultaPlano, SugestaoConsultaPlano
 from ava.services import plano_educacao_service as plano
 from core.models import Cliente
 
@@ -246,3 +246,59 @@ class PlanoEducacaoTests(TestCase):
         InscricaoSalaGT.raw_objects.filter(sala=self.sala, usuario=self.pessoa).update(papel="leitor")
         for tipo in ["estrategia", "indicador"]:
             self.assertEqual(self.api({"acao": "adicionar", "tipo": tipo, "objetivo_id": self.principal.pk}).status_code, 403)
+
+    def test_consulta_publica_entrada_retorno_e_sugestao_na_tabela(self):
+        self.meta.texto = "Ampliar as vagas."
+        self.meta.save()
+        gerir = reverse("ava:gt_plano_gerir_consulta", args=[self.ciclo.pk])
+        self.assertEqual(self.client.get(gerir).status_code, 302)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.post(gerir, {"acao": "gerar"}).status_code, 302)
+        consulta = ConsultaPublicaPlano.raw_objects.get(ciclo=self.ciclo)
+        entrada = reverse("ava:gt_plano_consulta_entrada", args=[consulta.token])
+        apresentacao = reverse("ava:gt_plano_consulta_apresentacao", args=[consulta.token])
+        self.client.logout()
+        self.assertEqual(self.client.get(apresentacao).status_code, 302)
+        self.assertNotContains(self.client.get(entrada), "Ampliar as vagas.")
+        self.assertContains(self.client.post(entrada, {"cpf": "11111111111", "nome": "Maria Silva"}), "CPF válido")
+        self.assertEqual(self.client.post(entrada, {"cpf": "529.982.247-25", "nome": "Maria Silva"}).status_code, 302)
+        self.assertContains(self.client.get(apresentacao, {"categoria": self.sala.pk}), "Ampliar as vagas.")
+        resposta = self.client.post(f"{apresentacao}?categoria={self.sala.pk}", {"linha_id": self.meta.pk, "texto": "Sugiro ampliar também o período integral."})
+        self.assertEqual(resposta.status_code, 302)
+        self.assertEqual(SugestaoConsultaPlano.raw_objects.count(), 1)
+        self.client.get(entrada)
+        self.assertEqual(self.client.get(apresentacao).status_code, 302)
+        self.assertEqual(self.client.post(entrada, {"cpf": "52998224725"}).status_code, 302)
+        self.assertContains(self.client.get(apresentacao, {"categoria": self.sala.pk}), "Maria Silva")
+        self.assertEqual(ParticipanteConsultaPlano.raw_objects.count(), 1)
+        self.client.force_login(self.admin)
+        self.assertContains(self.client.get(reverse("ava:gt_sala", args=[self.sala.pk])), "Sugiro ampliar também o período integral.")
+        self.client.post(gerir, {"acao": "desativar"})
+        self.client.logout()
+        self.assertEqual(self.client.get(entrada).status_code, 404)
+
+    def test_consulta_publica_isolamento_de_categoria_e_admin(self):
+        self.client.force_login(self.externo)
+        self.assertEqual(self.client.post(reverse("ava:gt_plano_gerir_consulta", args=[self.ciclo.pk]), {"acao": "gerar"}).status_code, 404)
+        self.client.force_login(self.admin)
+        self.client.post(reverse("ava:gt_plano_gerir_consulta", args=[self.ciclo.pk]), {"acao": "gerar"})
+        consulta = ConsultaPublicaPlano.raw_objects.get(ciclo=self.ciclo)
+        entrada = reverse("ava:gt_plano_consulta_entrada", args=[consulta.token])
+        apresentacao = reverse("ava:gt_plano_consulta_apresentacao", args=[consulta.token])
+        self.client.logout()
+        self.client.post(entrada, {"cpf": "52998224725", "nome": "Maria Silva"})
+        outra_sala = SalaGT.raw_objects.filter(ciclo=self.ciclo).exclude(pk=self.sala.pk).first()
+        self.assertEqual(self.client.post(f"{apresentacao}?categoria={outra_sala.pk}", {"linha_id": self.meta.pk, "texto": "Invasão"}).status_code, 404)
+        self.assertEqual(self.client.post(f"{apresentacao}?categoria={self.sala.pk}", {"linha_id": self.meta.pk, "texto": "Sem texto"}).status_code, 404)
+        self.assertEqual(SugestaoConsultaPlano.raw_objects.count(), 0)
+
+    def test_super_admin_gerencia_consulta_de_municipio_especifico(self):
+        outro_ciclo = CicloReferencial.raw_objects.create(cliente=self.outro, nome="Plano de outra cidade")
+        super_admin = get_user_model().objects.create_superuser(
+            email="super-plano@test.com", nome="Super Admin", password="teste",
+        )
+        self.client.force_login(super_admin)
+        url = reverse("ava:gt_plano_gerir_consulta", args=[outro_ciclo.pk])
+        self.assertEqual(self.client.post(url, {"acao": "gerar"}).status_code, 302)
+        self.assertEqual(ConsultaPublicaPlano.raw_objects.get(ciclo=outro_ciclo).cliente, self.outro)
+        self.assertContains(self.client.get(url), "Plano de outra cidade")

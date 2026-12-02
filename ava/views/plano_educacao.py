@@ -4,9 +4,13 @@ import csv
 import io
 import json
 import mimetypes
+import hashlib
+import hmac
+import re
 from pathlib import Path
 
 from django import forms
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
@@ -20,7 +24,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST, require_http_methods
 
 from ava.data.pne_2026 import FONTE_PNE
-from ava.models import CicloReferencial, InscricaoSalaGT, LinhaPlanoEducacao, MaterialReferenciaPlano, SalaGT
+from ava.models import CicloReferencial, InscricaoSalaGT, LinhaPlanoEducacao, MaterialReferenciaPlano, SalaGT, ConsultaPublicaPlano, ParticipanteConsultaPlano, SugestaoConsultaPlano
 from ava.services import plano_educacao_service as plano
 from ava.services.gt_access import e_admin_referencial
 from ava.services.gt_sala_service import SalaGTService
@@ -115,7 +119,118 @@ def sala(request, sala_id):
         for linha in linhas:
             linha.update(texto="", autor="", revisao=0)
     contexto.update(linhas=linhas)
+    if contexto["pode_ler"]:
+        contexto["sugestoes"] = SugestaoConsultaPlano.raw_objects.filter(
+            cliente=sala.cliente, linha__sala=sala, is_deleted=False,
+        ).select_related("linha", "participante").order_by("-created_at")
     return render(request, "ava/plano/tabela.html", contexto)
+
+
+def _cpf_valido(valor):
+    cpf = re.sub(r"\D", "", valor)
+    if len(cpf) != 11 or len(set(cpf)) == 1:
+        return None
+    for tamanho in (9, 10):
+        resto = sum(int(digito) * peso for digito, peso in zip(cpf[:tamanho], range(tamanho + 1, 1, -1))) * 10 % 11
+        if int(cpf[tamanho]) != (0 if resto == 10 else resto):
+            return None
+    return cpf
+
+
+def _cpf_hash(cpf):
+    return hmac.new(settings.SECRET_KEY.encode(), cpf.encode(), hashlib.sha256).hexdigest()
+
+
+@gt_admin_required
+@require_http_methods(["GET", "POST"])
+def gerir_consulta(request, ciclo_id):
+    ciclo = get_object_or_404(
+        CicloReferencial.raw_objects.select_related("cliente"),
+        pk=ciclo_id, cliente_id__in=_cliente_ids(request.user), is_deleted=False,
+    )
+    cliente = ciclo.cliente
+    consulta = ConsultaPublicaPlano.raw_objects.filter(ciclo=ciclo, is_deleted=False).first()
+    if request.method == "POST":
+        acao = request.POST.get("acao")
+        if acao == "gerar" and consulta is None:
+            consulta = ConsultaPublicaPlano.raw_objects.create(cliente=cliente, ciclo=ciclo)
+        elif acao in {"ativar", "desativar"} and consulta:
+            consulta.ativa = acao == "ativar"
+            consulta.save(update_fields=["ativa", "updated_at"])
+        else:
+            raise Http404
+        return redirect("ava:gt_plano_gerir_consulta", ciclo_id=ciclo.pk)
+    contexto = _contexto_base(request, cliente)
+    contexto.update(ciclo_atual=ciclo, consulta=consulta,
+                    link_publico=request.build_absolute_uri(reverse("ava:gt_plano_consulta_entrada", args=[consulta.token])) if consulta else None)
+    return render(request, "ava/plano/gerir_consulta.html", contexto)
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def consulta_entrada(request, token):
+    consulta = get_object_or_404(ConsultaPublicaPlano.raw_objects.select_related("ciclo", "cliente"), token=token, ativa=True, is_deleted=False)
+    chave = f"consulta_plano_{consulta.pk}"
+    erro = None
+    if request.method == "GET":
+        request.session.pop(chave, None)
+    else:
+        cpf = _cpf_valido(request.POST.get("cpf", ""))
+        if not cpf:
+            erro = "Informe um CPF válido."
+        else:
+            participante = ParticipanteConsultaPlano.raw_objects.filter(consulta=consulta, cpf_hash=_cpf_hash(cpf), is_deleted=False).first()
+            if participante is None:
+                nome = request.POST.get("nome", "").strip()
+                if len(nome) < 3 or len(nome) > 150:
+                    erro = "Informe seu nome completo (até 150 caracteres)."
+                else:
+                    participante = ParticipanteConsultaPlano.raw_objects.create(cliente=consulta.cliente, consulta=consulta, cpf_hash=_cpf_hash(cpf), nome=nome)
+            if participante:
+                request.session[chave] = participante.pk
+                return redirect("ava:gt_plano_consulta_apresentacao", token=token)
+    resposta = render(request, "ava/plano/consulta_entrada.html", {"consulta": consulta, "erro": erro})
+    resposta["Cache-Control"] = "no-store"
+    return resposta
+
+
+def _participante_consulta(request, consulta):
+    return ParticipanteConsultaPlano.raw_objects.filter(
+        pk=request.session.get(f"consulta_plano_{consulta.pk}"), consulta=consulta, is_deleted=False,
+    ).first()
+
+
+@never_cache
+@require_http_methods(["GET", "POST"])
+def consulta_apresentacao(request, token):
+    consulta = get_object_or_404(ConsultaPublicaPlano.raw_objects.select_related("ciclo", "cliente"), token=token, ativa=True, is_deleted=False)
+    participante = _participante_consulta(request, consulta)
+    if not participante:
+        return redirect("ava:gt_plano_consulta_entrada", token=token)
+    salas = list(_salas(consulta.ciclo).order_by("objetivo__ordem", "pk"))
+    sala_id = request.GET.get("categoria") or (salas[0].pk if salas else None)
+    sala = next((item for item in salas if str(item.pk) == str(sala_id)), None)
+    if sala is None:
+        raise Http404
+    if request.method == "POST":
+        linha_id = request.POST.get("linha_id", "")
+        if not linha_id.isdecimal():
+            raise Http404
+        linha = get_object_or_404(LinhaPlanoEducacao.raw_objects, pk=linha_id, sala=sala, cliente=consulta.cliente, is_deleted=False)
+        if not linha.texto.strip():
+            raise Http404
+        texto = request.POST.get("texto", "").strip()
+        if not texto or len(texto) > 5000:
+            messages.error(request, "Escreva uma opinião ou sugestão de até 5.000 caracteres.")
+        else:
+            SugestaoConsultaPlano.raw_objects.create(cliente=consulta.cliente, consulta=consulta, participante=participante, linha=linha, texto=texto)
+            messages.success(request, "Sua contribuição foi registrada.")
+        return redirect(f"{reverse('ava:gt_plano_consulta_apresentacao', args=[token])}?categoria={sala.pk}#linha-{linha.pk}")
+    linhas = [linha for linha in plano.linhas_da_sala(sala) if linha.texto.strip()]
+    minhas = SugestaoConsultaPlano.raw_objects.filter(consulta=consulta, participante=participante, linha__sala=sala, is_deleted=False).select_related("linha").order_by("-created_at")
+    resposta = render(request, "ava/plano/consulta_apresentacao.html", {"consulta": consulta, "participante": participante, "salas": salas, "sala": sala, "linhas": linhas, "minhas": minhas})
+    resposta["Cache-Control"] = "private, no-store"
+    return resposta
 
 
 @gt_required

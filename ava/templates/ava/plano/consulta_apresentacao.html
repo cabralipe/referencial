@@ -1,0 +1,12 @@
+{% extends 'ava/base.html' %}
+{% block title %}Apresentação · Plano de Educação{% endblock %}
+{% block content %}
+<main class="container py-4 py-lg-5">
+<div class="d-flex justify-content-between flex-wrap gap-3"><div><p class="text-primary fw-semibold mb-1">CONSULTA PÚBLICA · {{ consulta.cliente.nome }}</p><h1 class="h2">{{ consulta.ciclo.nome }}</h1><p>Participando como {{ participante.nome }}</p></div><a href="{% url 'ava:gt_plano_consulta_entrada' token=consulta.token %}">Sair</a></div>
+{% if messages %}{% for message in messages %}<div class="alert alert-{{ message.tags|default:'info' }}" role="status">{{ message }}</div>{% endfor %}{% endif %}
+<div class="row g-4"><nav class="col-lg-3" aria-label="Categorias do plano"><h2 class="h5">Categorias</h2><div class="list-group">{% for item in salas %}<a class="list-group-item list-group-item-action {% if item.pk == sala.pk %}active{% endif %}" href="?categoria={{ item.pk }}">{{ item.objetivo.ordem }}. {{ item.objetivo.titulo }}</a>{% endfor %}</div></nav>
+<section class="col-lg-9"><h2 class="h3">{{ sala.objetivo.ordem }}. {{ sala.objetivo.titulo }}</h2><p class="text-muted">Leia cada item preenchido e registre sua opinião ou sugestão de modificação.</p>
+{% for linha in linhas %}<article class="card mb-3" id="linha-{{ linha.pk }}"><div class="card-body"><p class="text-primary fw-semibold mb-2">{{ linha.rotulo }}</p><div class="mb-4" style="white-space:pre-wrap">{{ linha.texto }}</div><form method="post" action="?categoria={{ sala.pk }}">{% csrf_token %}<input type="hidden" name="linha_id" value="{{ linha.pk }}"><label class="form-label" for="sugestao-{{ linha.pk }}">Sua opinião ou sugestão</label><textarea class="form-control mb-2" id="sugestao-{{ linha.pk }}" name="texto" rows="3" maxlength="5000" required></textarea><button class="btn btn-outline-primary" type="submit">Enviar contribuição</button></form></div></article>{% empty %}<p class="alert alert-info">Esta categoria ainda não tem itens preenchidos.</p>{% endfor %}
+{% if minhas %}<section class="mt-4"><h3 class="h5">Suas contribuições nesta categoria</h3>{% for sugestao in minhas %}<div class="border-top py-2"><strong>{{ sugestao.linha.rotulo }}</strong> · {{ sugestao.created_at|date:'d/m/Y H:i' }}<p class="mb-0">{{ sugestao.texto|linebreaksbr }}</p></div>{% endfor %}</section>{% endif %}
+</section></div></main>
+{% endblock %}

@@ -181,7 +181,7 @@
 <script>
     document.addEventListener('DOMContentLoaded', function () {
         var el = document.getElementById('modalEixos');
-        if (el && window.bootstrap) {
+        if (el && window.bootstrap && !document.getElementById('avisoAvaModal')) {
             var modal = new bootstrap.Modal(el);
             modal.show();
         }

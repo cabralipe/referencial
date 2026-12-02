@@ -1,0 +1,12 @@
+{% extends 'ava/plano/base.html' %}
+{% block plano_content %}
+<a href="{% url 'ava:gt_salas' %}?municipio={{ cliente_atual.pk }}&amp;ciclo={{ ciclo_atual.pk }}">← Voltar ao plano</a>
+<h1 class="h3 mt-3">Consulta pública · {{ ciclo_atual.nome }}</h1>
+<p>Compartilhe a apresentação interativa do plano de educação. As pessoas se identificam com nome e CPF e podem enviar opiniões por item preenchido.</p>
+{% if consulta %}
+<div class="card card-body mb-3"><label class="form-label" for="link-consulta">Link público</label><input id="link-consulta" class="form-control" value="{{ link_publico }}" readonly onclick="this.select()"><p class="small mt-2 mb-0">Status: {% if consulta.ativa %}aberta{% else %}encerrada{% endif %}.</p></div>
+<form method="post">{% csrf_token %}<button type="submit" name="acao" value="{% if consulta.ativa %}desativar{% else %}ativar{% endif %}" class="btn btn-outline-primary">{% if consulta.ativa %}Encerrar consulta{% else %}Reabrir consulta{% endif %}</button></form>
+{% else %}
+<form method="post">{% csrf_token %}<button type="submit" name="acao" value="gerar" class="btn btn-primary">Gerar link público</button></form>
+{% endif %}
+{% endblock %}

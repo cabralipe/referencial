@@ -24,5 +24,12 @@
     <noscript><p class="alert alert-warning mt-3">Ative o JavaScript para preencher a tabela e salvar automaticamente.</p></noscript>
 </div>
 {{ linhas|json_script:'plano-dados' }}
+{% if pode_ler %}
+<section class="card card-body mt-4" id="sugestoes-publicas">
+    <h2 class="h5">Sugestões de modificação da consulta pública</h2>
+    <p class="text-muted small">As contribuições ficam vinculadas aos itens da tabela e não alteram o texto automaticamente.</p>
+    {% for sugestao in sugestoes %}<article class="border-top py-3"><div class="small text-muted">{{ sugestao.linha.rotulo }} · {{ sugestao.participante.nome }} · {{ sugestao.created_at|date:'d/m/Y H:i' }}</div><p class="mb-0 mt-2">{{ sugestao.texto|linebreaksbr }}</p></article>{% empty %}<p class="mb-0">Nenhuma sugestão recebida nesta categoria.</p>{% endfor %}
+</section>
+{% endif %}
 {% endblock %}
 {% block scripts %}<script src="{% static 'ava/plano.js' %}" defer></script>{% endblock %}
