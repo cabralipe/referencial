@@ -438,9 +438,6 @@
     }
     if (curso) { curso.addEventListener("change", function () {
         modulo.value = ""; aula.value = "";
-        if (curso.value && COM_SISTEMA.indexOf(origem.value) === -1) {
-            origem.value = "hibrida"; alternar();
-        }
         carregar(true);
     }); }
     if (modulo) { modulo.addEventListener("change", function () { aula.value = ""; carregar(false); }); }
@@ -451,9 +448,6 @@
             sugerir(titulo, selecionada.titulo); sugerir(conteudo, selecionada.resumo);
         }
     }); }
-    origem.addEventListener("change", function () {
-        if (COM_SISTEMA.indexOf(origem.value) === -1) { curso.value = ""; carregar(true); }
-    });
     carregar(false);
 })();
 </script>

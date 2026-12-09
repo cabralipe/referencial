@@ -8,6 +8,28 @@ from django.utils import timezone
 from ava.data.pne_2026 import CATEGORIAS_PNE, ESTRATEGIAS_PNE
 from ava.models import CicloReferencial, InscricaoSalaGT, LinhaPlanoEducacao, ObjetivoReferencial, SalaGT
 from ava.services.gt_access import e_admin_referencial
+from core.models import AuditLog
+
+
+ENTIDADE_HISTORICO = "ava.LinhaPlanoEducacao"
+ACOES_HISTORICO = {
+    "item_acrescentado": "Item acrescentado",
+    "texto_acrescentado": "Texto acrescentado",
+    "texto_editado": "Texto editado",
+    "texto_apagado": "Texto apagado",
+}
+
+
+def _registrar_alteracao(sala, linha, usuario, acao, *, antes="", depois=""):
+    AuditLog.raw_objects.create(
+        cliente_id=sala.cliente_id, usuario_id=usuario.pk, entidade=ENTIDADE_HISTORICO,
+        entidade_id=str(linha.pk), acao=acao,
+        diff_json={
+            "ciclo_id": sala.ciclo_id, "sala_id": sala.pk, "categoria": sala.objetivo.titulo,
+            "item": linha.rotulo, "autor": usuario.nome or usuario.email, "email": usuario.email,
+            "antes": antes, "depois": depois,
+        },
+    )
 
 
 def pode_ler(usuario, sala):
@@ -137,13 +159,25 @@ def salvar_celula(sala, usuario, linha_id, texto, revisao):
     if type(revisao) is not int or revisao < 0:
         raise ValidationError("Revisão inválida.")
     linhas = LinhaPlanoEducacao.raw_objects.filter(is_deleted=False, sala=sala, pk=linha_id)
-    # Compare-and-swap: a checagem e a escrita são uma única instrução SQL.
+    linha = linhas.select_for_update().get()
+    if linha.texto == texto or linha.revisao != revisao:
+        return linha, linha.texto == texto
+
+    anterior = linha.texto
     gravada = linhas.filter(revisao=revisao).update(
         texto=texto, revisao=F("revisao") + 1, editado_por=usuario, updated_at=timezone.now(),
     )
-    linha = linhas.select_related("editado_por").get()
-    # Reenvio após perda de conexão pode ser confirmado sem escrever outra versão.
-    return linha, bool(gravada or linha.texto == texto)
+    linha.refresh_from_db()
+    if not gravada:
+        return linha, linha.texto == texto
+    if anterior.strip() and not texto.strip():
+        acao = "texto_apagado"
+    elif texto.strip() and not anterior.strip():
+        acao = "texto_acrescentado"
+    else:
+        acao = "texto_editado"
+    _registrar_alteracao(sala, linha, usuario, acao, antes=anterior, depois=texto)
+    return linha, True
 
 
 @transaction.atomic
@@ -160,7 +194,9 @@ def adicionar_linha(sala, usuario, tipo, objetivo_id=None):
         codigo = f"{principal.codigo}.{letra_meta(ordem) if tipo == 'meta' else ordem}"
     else:
         raise ValidationError("Tipo de linha inválido.")
-    return LinhaPlanoEducacao.raw_objects.create(
+    linha = LinhaPlanoEducacao.raw_objects.create(
         cliente_id=sala.cliente_id, sala=sala, tipo=tipo, codigo=codigo, ordem=ordem,
         objetivo_relacionado=principal,
     )
+    _registrar_alteracao(sala, linha, usuario, "item_acrescentado")
+    return linha

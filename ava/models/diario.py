@@ -133,7 +133,7 @@ class DiarioBordo(TenantModel):
         default=OrigemAula.NO_SISTEMA,
     )
 
-    # ---- Vínculo com a estrutura do AVA (origem "no sistema" ou "híbrida") ----
+    # ---- Vínculo com o curso e, quando aplicável, com uma aula do AVA ----
     curso = models.ForeignKey(
         "ava.Curso",
         on_delete=models.PROTECT,
@@ -327,11 +327,9 @@ class DiarioBordo(TenantModel):
             errors["curso"] = (
                 "Informe o curso/turma quando a aula for realizada no sistema."
             )
-        if not self.usa_estrutura_do_sistema and (
-            self.curso_id or self.modulo_id or self.aula_id
-        ):
+        if not self.usa_estrutura_do_sistema and (self.modulo_id or self.aula_id):
             errors["origem"] = (
-                "Registros externos não devem ser vinculados a curso, módulo ou aula do sistema."
+                "Registros externos não devem ser vinculados a módulo ou aula do sistema."
             )
 
         if self.usa_dados_externos:

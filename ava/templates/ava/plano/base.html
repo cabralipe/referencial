@@ -16,6 +16,7 @@
         {% if pode_ler %}<a href="{% url 'ava:gt_sala_trabalho' sala_id=sala.pk %}#sugestoes-publicas">Sugestões da consulta</a>{% endif %}
         {% if pode_ler %}<a class="{% if aba == 'exportar' %}active{% endif %}" href="{% url 'ava:gt_sala_documentos' sala_id=sala.pk %}" {% if aba == 'exportar' %}aria-current="page"{% endif %}>Exportar trabalho</a>{% endif %}
         {% if e_admin_referencial %}<a class="{% if aba == 'participantes' %}active{% endif %}" href="{% url 'ava:gt_sala_inscricoes' sala_id=sala.pk %}" {% if aba == 'participantes' %}aria-current="page"{% endif %}>Participantes</a>{% endif %}
+        {% if e_admin_referencial %}<a href="{% url 'ava:gt_plano_historico' ciclo_id=sala.ciclo_id %}?categoria={{ sala.pk }}">Histórico de alterações</a>{% endif %}
     </nav>
     {% endif %}
     {% block plano_content %}{% endblock %}

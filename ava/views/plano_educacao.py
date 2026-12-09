@@ -7,14 +7,16 @@ import mimetypes
 import hashlib
 import hmac
 import re
+from datetime import timedelta
 from pathlib import Path
 
 from django import forms
 from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Min, Q
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -29,6 +31,7 @@ from ava.services import plano_educacao_service as plano
 from ava.services.gt_access import e_admin_referencial
 from ava.services.gt_sala_service import SalaGTService
 from ava.views.gt import _cliente_atual, _cliente_ids, _ciclo_atual, _contexto_base, _obter_sala, gt_required, gt_admin_required
+from core.models import AuditLog
 
 
 def _ciclo(request):
@@ -275,24 +278,168 @@ def celulas(request, sala_id):
         raise Http404
 
 
+class PeriodoRelatorioForm(forms.Form):
+    inicio = forms.DateField(
+        label="Data inicial", required=False,
+        widget=forms.DateInput(attrs={"type": "date", "class": "form-control"}, format="%Y-%m-%d"),
+    )
+    fim = forms.DateField(
+        label="Data final", required=False,
+        widget=forms.DateInput(attrs={"type": "date", "class": "form-control"}, format="%Y-%m-%d"),
+    )
+
+    def clean(self):
+        dados = super().clean()
+        if dados.get("inicio") and dados.get("fim") and dados["inicio"] > dados["fim"]:
+            self.add_error("fim", "A data final deve ser igual ou posterior à inicial.")
+        return dados
+
+
+class HistoricoPlanoForm(PeriodoRelatorioForm):
+    categoria = forms.ModelChoiceField(
+        label="Categoria", queryset=SalaGT.raw_objects.none(), required=False,
+        empty_label="Todas as categorias", widget=forms.Select(attrs={"class": "form-select"}),
+    )
+
+    def __init__(self, *args, ciclo, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["categoria"].queryset = _salas(ciclo).order_by("objetivo__ordem")
+
+
+def _dados_periodo(request):
+    hoje = timezone.localdate()
+    dados = request.GET.copy()
+    if "inicio" not in dados and "fim" not in dados:
+        dados.update(inicio=(hoje - timedelta(days=29)).isoformat(), fim=hoje.isoformat())
+    return dados
+
+
+def _pdf_relatorio(titulo, cliente, ciclo, periodo, cabecalhos, linhas, larguras, *, categoria=None):
+    from ava.services.plano_pdf import gerar_relatorio
+
+    contexto = [cliente.nome, ciclo.nome]
+    if categoria:
+        contexto.append(categoria.objetivo.titulo)
+    if periodo["inicio"]:
+        contexto.append(f"A partir de {periodo['inicio']:%d/%m/%Y}")
+    if periodo["fim"]:
+        contexto.append(f"Até {periodo['fim']:%d/%m/%Y}")
+    conteudo = gerar_relatorio(titulo, contexto, cabecalhos, linhas, larguras)
+    resposta = HttpResponse(conteudo, content_type="application/pdf")
+    nome = f"{slugify(titulo)}-{slugify(cliente.nome)}-{slugify(ciclo.nome)}.pdf"
+    resposta["Content-Disposition"] = f'attachment; filename="{nome}"'
+    resposta["X-Content-Type-Options"] = "nosniff"
+    return resposta
+
+
+@gt_admin_required
+@never_cache
+def historico(request, ciclo_id):
+    ciclo = get_object_or_404(
+        CicloReferencial.raw_objects.select_related("cliente"),
+        pk=ciclo_id, cliente_id__in=_cliente_ids(request.user), is_deleted=False,
+    )
+    cliente = ciclo.cliente
+    form = HistoricoPlanoForm(_dados_periodo(request), ciclo=ciclo)
+    registros = AuditLog.raw_objects.none()
+    if form.is_valid():
+        filtros = form.cleaned_data
+        registros = AuditLog.raw_objects.filter(
+            cliente=cliente, entidade=plano.ENTIDADE_HISTORICO, is_deleted=False,
+            acao__in=plano.ACOES_HISTORICO, diff_json__ciclo_id=ciclo.pk,
+        ).order_by("-timestamp", "-pk")
+        if filtros["categoria"]:
+            registros = registros.filter(diff_json__sala_id=filtros["categoria"].pk)
+        if filtros["inicio"]:
+            registros = registros.filter(timestamp__date__gte=filtros["inicio"])
+        if filtros["fim"]:
+            registros = registros.filter(timestamp__date__lte=filtros["fim"])
+        if request.GET.get("formato") == "pdf":
+            campos = registros.values_list(
+                "timestamp", "diff_json__autor", "diff_json__email",
+                "diff_json__categoria", "diff_json__item", "acao",
+            )
+            linhas = (
+                (timezone.localtime(instante).strftime("%d/%m/%Y %H:%M"),
+                 f"{autor}\n{email}", f"{categoria}\n{item}", plano.ACOES_HISTORICO[acao])
+                for instante, autor, email, categoria, item, acao in campos.iterator()
+            )
+            return _pdf_relatorio(
+                "Histórico de alterações", cliente, ciclo, filtros,
+                ("Data e hora", "Responsável", "Categoria e item", "Ação"), linhas,
+                (.18, .30, .32, .20), categoria=filtros["categoria"],
+            )
+
+    pagina = Paginator(registros, 30).get_page(request.GET.get("pagina"))
+    alteracoes = [(registro, plano.ACOES_HISTORICO[registro.acao]) for registro in pagina]
+    contexto = _contexto_base(request, cliente)
+    contexto.update(ciclo_atual=ciclo, form=form, pagina=pagina, alteracoes=alteracoes)
+    return render(request, "ava/plano/historico.html", contexto)
+
+
+def _texto_csv(texto):
+    if texto.lstrip().startswith(("=", "+", "-", "@")) or texto.startswith(("\t", "\r")):
+        return "'" + texto
+    return texto
+
+
 @gt_required
+@never_cache
 def participantes(request, sala_id=None):
-    if sala_id:
-        sala = _obter_sala(request, sala_id)
-        if sala.gt_id:
-            from ava.views.gt import sala_inscricoes
-            return sala_inscricoes(request, sala_id)
+    sala = _obter_sala(request, sala_id) if sala_id else None
+    if sala and sala.gt_id:
+        from ava.views.gt import sala_inscricoes
+        return sala_inscricoes(request, sala_id)
+    if not e_admin_referencial(request.user):
+        raise PermissionDenied
+    if sala:
         cliente, ciclo = sala.cliente, sala.ciclo
         contexto = _contexto_sala(request, sala, "participantes")
     else:
         cliente, ciclo, _ = _ciclo(request)
-        sala = None
         contexto = _contexto_base(request, cliente)
-    if not e_admin_referencial(request.user):
-        raise PermissionDenied
-    inscricoes = InscricaoSalaGT.raw_objects.filter(is_deleted=False, estado="confirmada", sala__in=_salas(ciclo)).select_related("usuario", "sala__objetivo")
+    inscricoes = InscricaoSalaGT.raw_objects.filter(
+        cliente=cliente, is_deleted=False, estado=InscricaoSalaGT.Estado.CONFIRMADA,
+        sala__in=_salas(ciclo),
+    ).select_related("usuario", "sala__objetivo")
     if sala:
         inscricoes = inscricoes.filter(sala=sala)
+    else:
+        form = PeriodoRelatorioForm(_dados_periodo(request))
+        contexto["form_periodo"] = form
+        if form.is_valid():
+            pessoas = inscricoes.order_by().values("usuario_id").annotate(entrada=Min("solicitada_em"))
+            if form.cleaned_data["inicio"]:
+                pessoas = pessoas.filter(entrada__date__gte=form.cleaned_data["inicio"])
+            if form.cleaned_data["fim"]:
+                pessoas = pessoas.filter(entrada__date__lte=form.cleaned_data["fim"])
+            formato = request.GET.get("formato")
+            if formato in {"csv", "pdf"}:
+                participantes_exportar = pessoas.values_list("usuario__nome", "usuario__email", "entrada").order_by(
+                    "-entrada", "usuario__nome", "usuario_id",
+                )
+                cabecalhos = ("Nome", "E-mail", "Primeira inscrição no ciclo")
+                linhas = (
+                    (nome or email, email, timezone.localtime(entrada).strftime("%d/%m/%Y %H:%M"))
+                    for nome, email, entrada in participantes_exportar.iterator()
+                )
+                if formato == "pdf":
+                    return _pdf_relatorio(
+                        "Participantes do plano", cliente, ciclo, form.cleaned_data,
+                        cabecalhos, linhas, (.34, .41, .25),
+                    )
+                resposta = HttpResponse(content_type="text/csv; charset=utf-8")
+                nome_csv = f"participantes-{slugify(cliente.nome)}-{slugify(ciclo.nome)}.csv"
+                resposta["Content-Disposition"] = f'attachment; filename="{nome_csv}"'
+                resposta["X-Content-Type-Options"] = "nosniff"
+                resposta.write("\ufeff")
+                writer = csv.writer(resposta, delimiter=";")
+                writer.writerow(cabecalhos)
+                writer.writerows((_texto_csv(nome), _texto_csv(email), entrada) for nome, email, entrada in linhas)
+                return resposta
+            inscricoes = inscricoes.filter(usuario_id__in=pessoas.values("usuario_id"))
+        else:
+            inscricoes = inscricoes.none()
     contexto.update(ciclo_atual=ciclo, inscricoes=inscricoes.order_by("usuario__nome", "sala__objetivo__ordem"),
                     papel_choices=[("participante", "Editor"), ("leitor", "Leitor"), ("coordenacao", "Coordenação"), ("relatoria", "Relatoria")], aba="participantes")
     return render(request, "ava/plano/participantes.html", contexto)
@@ -369,11 +516,9 @@ def exportar(request, sala_id=None):
             resposta.write("\ufeff")
             writer = csv.writer(resposta, delimiter=";")
             writer.writerow(["Categoria", "Item", "Texto"])
-            def seguro(texto):
-                return "'" + texto if texto.lstrip().startswith(("=", "+", "-", "@")) or texto.startswith(("\t", "\r")) else texto
             for item in salas:
                 for linha in plano.linhas_da_sala(item):
-                    writer.writerow([seguro(item.objetivo.titulo), linha.rotulo, seguro(linha.texto)])
+                    writer.writerow([_texto_csv(item.objetivo.titulo), linha.rotulo, _texto_csv(linha.texto)])
         else:
             from docx import Document
             from docx.shared import Pt

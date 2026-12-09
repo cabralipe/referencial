@@ -204,6 +204,7 @@ class DiarioBordoModeloTests(DiarioBordoBaseTests):
             created_by=self.professor_a,
             origem=OrigemAula.ATIVIDADE_EXTERNA,
             curso=self.curso,
+            aula=self.aula,
             data_aula=date(2026, 5, 2),
             titulo="Atividade externa",
             conteudo_trabalhado="Conteúdo.",
@@ -389,7 +390,7 @@ class DiarioBordoViewTests(DiarioBordoBaseTests):
                 "titulo": "Aula pela interface",
                 "conteudo_trabalhado": "Conteúdo trabalhado na aula.",
                 "metodologia": "Roda de conversa.",
-                "participantes_presentes": "18",
+                "modo_frequencia": DiarioBordo.ModoFrequencia.PRESENCIAL,
             },
         )
         self.assertEqual(resposta.status_code, 302)
@@ -411,7 +412,7 @@ class DiarioBordoViewTests(DiarioBordoBaseTests):
                 "tipo_atividade": DiarioBordo.TipoAtividade.VISITA_TECNICA,
                 "local_realizacao": "Museu Municipal",
                 "grupo_participante": "Turma 5º ano",
-                "participantes_presentes": "22",
+                "modo_frequencia": DiarioBordo.ModoFrequencia.PRESENCIAL,
             },
         )
         self.assertEqual(resposta.status_code, 302)
@@ -433,7 +434,7 @@ class DiarioBordoViewTests(DiarioBordoBaseTests):
                 "conteudo_trabalhado": "Parte online, parte na quadra.",
                 "tipo_atividade": DiarioBordo.TipoAtividade.AULA,
                 "local_realizacao": "Quadra da escola",
-                "participantes_presentes": "20",
+                "modo_frequencia": DiarioBordo.ModoFrequencia.PRESENCIAL,
             },
         )
         self.assertEqual(resposta.status_code, 302)
@@ -776,6 +777,35 @@ class DiarioBordoCursoAutomaticoTests(DiarioBordoBaseTests):
         tela = self.client.get(resposta.url)
         self.assertContains(tela, "Marcar presenças da turma")
         self.assertNotContains(tela, reverse("ava:diario_participante_adicionar", args=[diario.pk]))
+
+    def test_trocar_origem_para_externa_preserva_curso_e_frequencia(self):
+        from ava.services.attendance_service import registrar_presenca
+
+        resposta = self.client.post(reverse("ava:diario_novo"), self.dados_registro(
+            modulo=self.modulo.pk, aula=self.aula.pk,
+        ))
+        self.assertEqual(resposta.status_code, 302)
+        diario = DiarioBordo.objects.get(titulo="Diário com turma automática")
+        participante_id = diario.participantes.get().pk
+        encontro = diario.encontro_frequencia
+        registrar_presenca(encontro, self.matricula, self.professor_a, presente=True, origem="checklist")
+
+        for origem in (OrigemAula.PRESENCIAL_EXTERNA, OrigemAula.ATIVIDADE_EXTERNA):
+            with self.subTest(origem=origem):
+                resposta = self.client.post(reverse("ava:diario_editar", args=[diario.pk]), self.dados_registro(
+                    origem=origem, modulo=self.modulo.pk, aula=self.aula.pk,
+                    tipo_atividade=DiarioBordo.TipoAtividade.OFICINA, local_realizacao="Escola",
+                ))
+                self.assertEqual(resposta.status_code, 302)
+                diario.refresh_from_db()
+                self.assertEqual(diario.origem, origem)
+                self.assertEqual(diario.curso_id, self.curso.pk)
+                self.assertIsNone(diario.modulo_id)
+                self.assertIsNone(diario.aula_id)
+                self.assertEqual(diario.encontro_frequencia.pk, encontro.pk)
+                participante = diario.participantes.get()
+                self.assertEqual(participante.pk, participante_id)
+                self.assertTrue(participante.presente)
 
     def test_checklist_do_diario_acessivel_ao_professor_e_sincroniza_presenca(self):
         from ava.models import EncontroCurso

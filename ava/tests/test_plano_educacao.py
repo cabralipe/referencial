@@ -2,15 +2,17 @@ import csv
 import io
 import json
 import zipfile
+from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from ava.data.pne_2026 import CATEGORIAS_PNE, ESTRATEGIAS_PNE
 from ava.models import CicloReferencial, InscricaoSalaGT, LinhaPlanoEducacao, SalaGT, ConsultaPublicaPlano, ParticipanteConsultaPlano, SugestaoConsultaPlano
 from ava.services import plano_educacao_service as plano
-from core.models import Cliente
+from core.models import AuditLog, Cliente
 
 
 @override_settings(
@@ -140,6 +142,105 @@ class PlanoEducacaoTests(TestCase):
         self.assertEqual(self.client.get(reverse("ava:gt_plano_celulas", args=[self.sala.pk])).status_code, 200)
         self.assertEqual(self.client.get(reverse("ava:gt_participantes")).status_code, 403)
         self.assertEqual(self.client.post(reverse("ava:gt_plano_papel", args=[self.sala.pk, vinculo.pk]), {"papel": "coordenacao"}).status_code, 403)
+
+    def test_relatorio_de_participantes_usa_primeira_inscricao_no_ciclo(self):
+        agora = timezone.now()
+        anterior = agora - timedelta(days=45)
+        outra_sala = SalaGT.raw_objects.get(ciclo=self.ciclo, objetivo__codigo="PNE-02")
+        for usuario in (self.pessoa, self.colega):
+            plano.inscrever(usuario, self.sala)
+            plano.inscrever(usuario, outra_sala)
+        InscricaoSalaGT.raw_objects.filter(usuario=self.colega, sala=self.sala).update(solicitada_em=anterior)
+        get_user_model().objects.filter(pk=self.pessoa.pk).update(date_joined=anterior)
+
+        outro_ciclo = CicloReferencial.raw_objects.create(cliente=self.municipio, nome="Outro ciclo")
+        plano.preparar_ciclo(outro_ciclo)
+        plano.inscrever(self.admin, SalaGT.raw_objects.get(ciclo=outro_ciclo, objetivo__codigo="PNE-01"))
+
+        url = reverse("ava:gt_participantes")
+        dados = {"municipio": self.municipio.pk, "ciclo": self.ciclo.pk}
+        self.client.force_login(self.admin)
+        pagina = self.client.get(url, dados)
+        self.assertContains(pagina, "Baixar CSV")
+        self.assertContains(pagina, self.pessoa.email)
+        self.assertNotContains(pagina, self.colega.email)
+        self.assertNotContains(pagina, self.admin.email)
+
+        resposta = self.client.get(url, {**dados, "formato": "csv"})
+        linhas = list(csv.reader(io.StringIO(resposta.content.decode("utf-8-sig")), delimiter=";"))
+        self.assertEqual(linhas[0], ["Nome", "E-mail", "Primeira inscrição no ciclo"])
+        self.assertEqual([linha[:2] for linha in linhas[1:]], [[self.pessoa.nome, self.pessoa.email]])
+        self.assertIn("no-store", resposta["Cache-Control"])
+        pdf = self.client.get(url, {**dados, "formato": "pdf"})
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
+        self.assertIn("no-store", pdf["Cache-Control"])
+
+        data_antiga = timezone.localdate(anterior).isoformat()
+        resposta = self.client.get(url, {**dados, "formato": "csv", "inicio": data_antiga, "fim": data_antiga})
+        linhas = list(csv.reader(io.StringIO(resposta.content.decode("utf-8-sig")), delimiter=";"))
+        self.assertEqual([linha[:2] for linha in linhas[1:]], [[self.colega.nome, self.colega.email]])
+        resposta = self.client.get(url, {**dados, "formato": "csv", "inicio": "inválida"})
+        self.assertContains(resposta, "Informe uma data válida")
+        pagina = self.client.get(url, {**dados, "inicio": "", "fim": ""})
+        self.assertContains(pagina, self.colega.email)
+
+        self.client.force_login(self.pessoa)
+        self.assertEqual(self.client.get(url, {**dados, "formato": "csv"}).status_code, 403)
+        self.client.force_login(self.externo)
+        self.assertEqual(self.client.get(url, {**dados, "formato": "csv"}).status_code, 404)
+
+    def test_relatorio_global_respeita_o_municipio_selecionado(self):
+        outro_ciclo = CicloReferencial.raw_objects.create(cliente=self.outro, nome="Ciclo do plano")
+        plano.preparar_ciclo(outro_ciclo)
+        outra_sala = SalaGT.raw_objects.get(ciclo=outro_ciclo, objetivo__codigo="PNE-01")
+        plano.inscrever(self.pessoa, self.sala)
+        plano.inscrever(self.externo, outra_sala)
+        super_admin = get_user_model().objects.create_superuser(email="relatorio@test.com", nome="Admin", password="teste")
+        self.client.force_login(super_admin)
+        url = reverse("ava:gt_participantes")
+        resposta = self.client.get(url, {"municipio": self.outro.pk, "ciclo": outro_ciclo.pk, "formato": "csv"})
+        self.assertContains(resposta, self.externo.email)
+        self.assertNotContains(resposta, self.pessoa.email)
+
+    def test_historico_audita_acrescimo_edicao_e_texto_apagado(self):
+        self.entrar()
+        item = self.api({"acao": "adicionar", "tipo": "meta", "objetivo_id": self.principal.pk}).json()["linha"]
+        self.assertEqual(self.api({"id": item["id"], "texto": "Versão inicial", "revisao": 0}).status_code, 200)
+        self.assertEqual(self.api({"id": item["id"], "texto": "Versão inicial", "revisao": 0}).status_code, 200)
+        self.assertEqual(self.api({"id": item["id"], "texto": "Conflito ignorado", "revisao": 0}).status_code, 409)
+
+        plano.inscrever(self.colega, self.sala)
+        self.client.force_login(self.colega)
+        self.assertEqual(self.api({"id": item["id"], "texto": "Versão editada", "revisao": 1}).status_code, 200)
+        self.assertEqual(self.api({"id": item["id"], "texto": "", "revisao": 2}).status_code, 200)
+        eventos = list(AuditLog.raw_objects.filter(
+            entidade=plano.ENTIDADE_HISTORICO, entidade_id=str(item["id"]), acao__in=plano.ACOES_HISTORICO,
+        ).order_by("pk"))
+        self.assertEqual([(evento.acao, evento.usuario_id) for evento in eventos], [
+            ("item_acrescentado", self.pessoa.pk), ("texto_acrescentado", self.pessoa.pk),
+            ("texto_editado", self.colega.pk), ("texto_apagado", self.colega.pk),
+        ])
+        self.assertEqual(eventos[2].diff_json["antes"], "Versão inicial")
+        self.assertEqual(eventos[2].diff_json["depois"], "Versão editada")
+        self.assertEqual(eventos[3].diff_json["antes"], "Versão editada")
+        self.assertEqual(eventos[3].diff_json["depois"], "")
+
+        url = reverse("ava:gt_plano_historico", args=[self.ciclo.pk])
+        self.assertEqual(self.client.get(url, {"formato": "pdf"}).status_code, 403)
+        self.client.force_login(self.admin)
+        pagina = self.client.get(url, {"categoria": self.sala.pk})
+        for texto in ("Item acrescentado", "Texto editado", "Texto apagado", "Versão editada", self.colega.email):
+            self.assertContains(pagina, texto)
+        self.assertNotContains(pagina, "Conflito ignorado")
+        outra_sala = SalaGT.raw_objects.get(ciclo=self.ciclo, objetivo__codigo="PNE-02")
+        self.assertNotContains(self.client.get(url, {"categoria": outra_sala.pk}), self.colega.email)
+        pdf = self.client.get(url, {"categoria": self.sala.pk, "formato": "pdf"})
+        self.assertEqual(pdf["Content-Type"], "application/pdf")
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
+        self.assertIn("no-store", pdf["Cache-Control"])
+        self.client.force_login(self.externo)
+        self.assertEqual(self.client.get(url, {"formato": "pdf"}).status_code, 404)
 
     def test_isolamento_de_municipio_linha_e_ciclo(self):
         self.entrar(self.externo)

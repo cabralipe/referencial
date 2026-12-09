@@ -13,6 +13,7 @@ urlpatterns = [
     # --- Lista geral e sala ---
     path("", plano.catalogo, name="gt_salas"),
     path("participantes/", plano.participantes, name="gt_participantes"),
+    path("ciclos/<int:ciclo_id>/historico/", plano.historico, name="gt_plano_historico"),
     path("exportar/", plano.exportar, name="gt_exportar"),
     path("materiais/<int:material_id>/anexo/", plano.material_download, name="gt_material_download"),
     path("acompanhamento/", gt.acompanhamento, name="gt_acompanhamento"),

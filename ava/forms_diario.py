@@ -29,7 +29,7 @@ from core.models import Usuario
 from curriculum.models import Escola
 
 
-CAMPOS_DO_SISTEMA = ["curso", "modulo", "aula"]
+CAMPOS_DO_SISTEMA = ["modulo", "aula"]
 CAMPOS_EXTERNOS = [
     "tipo_atividade",
     "local_realizacao",
@@ -153,6 +153,7 @@ class DiarioBordoForm(forms.ModelForm):
         for nome in CAMPOS_EXTERNOS:
             self.fields[nome].required = False
 
+        self.fields["curso"].required = False
         self.fields["curso"].help_text = (
             "Escolha o curso para carregar suas informações e todos os cursistas matriculados."
         )

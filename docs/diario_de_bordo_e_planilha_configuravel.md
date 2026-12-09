@@ -29,16 +29,17 @@ O campo obrigatório `origem` define quais blocos do formulário aparecem:
 | Valor | Rótulo | Exige curso/turma | Exige local e tipo |
 | --- | --- | --- | --- |
 | `no_sistema` | No sistema | sim | não |
-| `presencial_externa` | Presencial externa | não (proibido) | sim |
-| `atividade_externa` | Atividade externa | não (proibido) | sim |
+| `presencial_externa` | Presencial externa | opcional para lista física | sim |
+| `atividade_externa` | Atividade externa | opcional para lista física | sim |
 | `hibrida` | Híbrida | sim | sim |
 
 Regras aplicadas em `DiarioBordo.clean()`:
 
 - Origem `no_sistema`/`hibrida` **exige** `curso`; `modulo` e `aula` são opcionais
   mas, quando informados, precisam pertencer ao curso/módulo selecionado.
-- Origens puramente externas **não aceitam** `curso`, `modulo` ou `aula` — isso
-  evita criar uma aula artificial no AVA só para registrar uma atividade externa.
+- Origens puramente externas aceitam `curso` para carregar a turma. O curso é
+  obrigatório para frequência por link ou retroativa. Os vínculos com `modulo`
+  e `aula` são reservados às origens `no_sistema` e `hibrida`.
 - Origens com componente externo exigem `local_realizacao` e `tipo_atividade`.
 - Ao informar apenas a `aula`, `save()` deduz `modulo` e `curso` automaticamente.
 

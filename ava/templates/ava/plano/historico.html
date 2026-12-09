@@ -1,0 +1,53 @@
+{% extends 'ava/plano/base.html' %}
+{% block plano_content %}
+<a class="small" href="{% url 'ava:gt_salas' %}?municipio={{ cliente_atual.pk }}&amp;ciclo={{ ciclo_atual.pk }}">← Categorias do ciclo</a>
+<h1 class="h4 mt-3">Histórico de alterações · {{ ciclo_atual.nome }}</h1>
+<p class="text-muted">O histórico cobre as alterações feitas a partir da ativação deste recurso.</p>
+<form method="get" class="row g-3 align-items-end mb-4">
+    {% for campo in form %}
+    <div class="col-sm-auto {% if campo.name == 'categoria' %}col-lg-4{% endif %}">
+        <label class="form-label" for="{{ campo.id_for_label }}">{{ campo.label }}</label>
+        {{ campo }}
+        {{ campo.errors }}
+    </div>
+    {% endfor %}
+    <div class="col-sm-auto"><div class="d-flex flex-wrap gap-2">
+        <button type="submit" class="btn btn-primary">Filtrar</button>
+        <button type="submit" name="formato" value="pdf" class="btn btn-outline-primary">Baixar PDF</button>
+    </div></div>
+    <p class="form-text mb-0">Deixe as datas vazias para consultar todo o histórico registrado.</p>
+</form>
+<div class="table-responsive">
+    <table class="table align-top">
+        <thead><tr><th scope="col">Data e hora</th><th scope="col">Responsável</th><th scope="col">Categoria e item</th><th scope="col">Alteração</th></tr></thead>
+        <tbody>
+        {% for registro, acao in alteracoes %}
+        <tr>
+            <td class="text-nowrap">{{ registro.timestamp|date:'d/m/Y H:i' }}</td>
+            <td>{{ registro.diff_json.autor }}<div class="small text-muted text-break">{{ registro.diff_json.email }}</div></td>
+            <td>{{ registro.diff_json.categoria }}<div class="small text-muted">{{ registro.diff_json.item }}</div></td>
+            <td>
+                {{ acao }}
+                {% if registro.diff_json.antes or registro.diff_json.depois %}
+                <details class="small mt-1">
+                    <summary>Ver conteúdo</summary>
+                    <div class="mt-2 text-break"><strong>Antes</strong><br>{{ registro.diff_json.antes|default:'Vazio'|linebreaksbr }}</div>
+                    <div class="mt-2 text-break"><strong>Depois</strong><br>{{ registro.diff_json.depois|default:'Vazio'|linebreaksbr }}</div>
+                </details>
+                {% endif %}
+            </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="text-muted py-4">Nenhuma alteração encontrada para os filtros aplicados.</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% if pagina.has_other_pages %}
+<nav class="d-flex align-items-center gap-3" aria-label="Paginação do histórico">
+    {% if pagina.has_previous %}<a href="{% querystring pagina=pagina.previous_page_number %}">Anterior</a>{% endif %}
+    <span>Página {{ pagina.number }} de {{ pagina.paginator.num_pages }}</span>
+    {% if pagina.has_next %}<a href="{% querystring pagina=pagina.next_page_number %}">Próxima</a>{% endif %}
+</nav>
+{% endif %}
+{% endblock %}
