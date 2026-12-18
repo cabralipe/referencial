@@ -18,6 +18,7 @@ from ava.models import (
     AtividadeTentativa,
     Aula,
     Certificado,
+    ConteudoAula,
     MatriculaCurso,
     ProgressoAula,
     ProgressoConteudo,
@@ -28,6 +29,8 @@ from ava.services.access_control import (
     activity_manual_block_message,
     course_eixo_block_message,
     module_eixo_block_message,
+    module_closed_message,
+    module_is_closed_for_user,
     user_can_access_activity,
     user_can_access_activity_by_eixo,
     user_can_access_course_by_eixo,
@@ -226,6 +229,9 @@ def _motivo_bloqueio_modulo(matricula, modulo, agora=None):
     if not modulo.is_active:
         return None  # inativo, não mostrar para aluno
 
+    if module_is_closed_for_user(matricula.aluno, modulo):
+        return module_closed_message(modulo)
+
     if not user_can_access_module_by_eixo(matricula.aluno, modulo):
         return module_eixo_block_message(modulo)
 
@@ -288,6 +294,14 @@ def curso_detalhe(request, slug):
             if motivo:
                 modulos_bloqueados.append({"modulo": modulo, "motivo": motivo})
 
+    if is_manager:
+        modulos_bloqueados = [
+            {"modulo": modulo, "motivo": module_closed_message(modulo)}
+            for modulo in modulos
+            if module_is_closed_for_user(request.user, modulo)
+        ]
+        modulos = [modulo for modulo in modulos if not module_is_closed_for_user(request.user, modulo)]
+
     total_modulos = len(modulos) + len(modulos_bloqueados)
     aulas = [aula for modulo in modulos for aula in modulo.aulas.all()]
     _aplicar_status_progresso_aulas(matricula, aulas)
@@ -318,11 +332,14 @@ def acessar_aula(request, curso_slug, aula_id):
     ProgressoService.sincronizar_matricula_rapida(matricula)
     aula = get_object_or_404(Aula, id=aula_id, modulo__curso=matricula.curso)
     is_manager = _is_ava_manager(request.user)
+    if module_is_closed_for_user(request.user, aula.modulo):
+        messages.warning(request, module_closed_message(aula.modulo))
+        return redirect("ava:aluno_curso_detalhe", slug=curso_slug)
     if not is_manager and not user_can_access_module_by_eixo(request.user, aula.modulo):
         messages.warning(request, module_eixo_block_message(aula.modulo))
         return redirect("ava:aluno_curso_detalhe", slug=curso_slug)
     if not is_manager and not ProgressoService.modulo_disponivel(matricula, aula.modulo):
-        messages.warning(request, "Este modulo ainda nao esta disponivel.")
+        messages.warning(request, _motivo_bloqueio_modulo(matricula, aula.modulo) or "Este modulo ainda nao esta disponivel.")
         return redirect("ava:aluno_curso_detalhe", slug=curso_slug)
 
     ProgressoService.marcar_aula_visualizada(matricula, aula)
@@ -360,6 +377,7 @@ def acessar_aula(request, curso_slug, aula_id):
             )
         )
         modulos = ProgressoService.filtrar_modulos_disponiveis(matricula, modulos)
+    modulos = [modulo for modulo in modulos if not module_is_closed_for_user(request.user, modulo)]
     aulas_ordenadas = [a for modulo in modulos for a in modulo.aulas.all()]
 
     _aplicar_status_progresso_aulas(matricula, aulas_ordenadas)
@@ -424,6 +442,18 @@ def marcar_conteudo(request, conteudo_id):
     if request.method != "POST":
         return redirect(request.META.get("HTTP_REFERER", "/"))
 
+    conteudo = get_object_or_404(
+        ConteudoAula.objects.select_related("aula__modulo__curso"),
+        id=conteudo_id,
+        aula__modulo__curso__matriculas__aluno=request.user,
+    )
+    if module_is_closed_for_user(request.user, conteudo.aula.modulo):
+        aviso = module_closed_message(conteudo.aula.modulo)
+        if request.headers.get("HX-Request"):
+            return HttpResponse(aviso, status=403, content_type="text/plain; charset=utf-8")
+        messages.warning(request, aviso)
+        return redirect("ava:aluno_curso_detalhe", slug=conteudo.aula.modulo.curso.slug)
+
     marcado = ProgressoService.marcar_conteudo_visualizado(request.user, conteudo_id)
     if request.headers.get("HX-Request"):
         return HttpResponse(status=204)
@@ -451,7 +481,7 @@ def responder_atividade(request, curso_slug, aula_id, atividade_id):
         messages.warning(request, module_eixo_block_message(aula.modulo))
         return redirect("ava:aluno_curso_detalhe", slug=curso_slug)
     if not ProgressoService.modulo_disponivel(matricula, aula.modulo):
-        messages.warning(request, "Este modulo ainda nao esta disponivel.")
+        messages.warning(request, _motivo_bloqueio_modulo(matricula, aula.modulo) or "Este modulo ainda nao esta disponivel.")
         return redirect("ava:aluno_curso_detalhe", slug=curso_slug)
 
     atividade = get_object_or_404(Atividade, id=atividade_id, aula=aula)
@@ -609,6 +639,9 @@ def baixar_comprovante_atividade(request, tentativa_id):
     aula = atividade.aula
     modulo = aula.modulo
     curso = modulo.curso
+    if module_is_closed_for_user(request.user, modulo):
+        messages.warning(request, module_closed_message(modulo))
+        return redirect("ava:aluno_curso_detalhe", slug=curso.slug)
     data_envio = tentativa.data_envio or tentativa.data_correcao or tentativa.data_inicio
     data_envio_local = timezone.localtime(data_envio)
 

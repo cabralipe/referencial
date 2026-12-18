@@ -90,6 +90,82 @@ class AVAStudentFlowTests(TestCase):
 
         self.client.force_login(self.user)
 
+    def test_modulo_fechado_mostra_aviso_sem_conteudo_e_permite_reabrir(self):
+        self.modulo.acesso_bloqueado = True
+        self.modulo.mensagem_bloqueio = "Aguarde a nova turma."
+        self.modulo.descricao = "Descricao interna do modulo"
+        self.modulo.save()
+        url = reverse("ava:aluno_curso_detalhe", args=[self.curso.slug])
+        response = self.client.get(url)
+        self.assertContains(response, self.modulo.mensagem_bloqueio)
+        self.assertNotContains(response, self.modulo.descricao)
+        self.assertNotContains(response, self.aula_1.titulo)
+        self.assertFalse(ProgressoService.modulo_disponivel(self.matricula, self.modulo))
+        self.modulo.acesso_bloqueado = False
+        self.modulo.save()
+        self.assertTrue(ProgressoService.modulo_disponivel(self.matricula, self.modulo))
+        self.assertContains(self.client.get(url), self.aula_1.titulo)
+
+    def test_modulo_fechado_bloqueia_links_diretos_e_envio_de_atividade(self):
+        self.modulo.acesso_bloqueado = True
+        self.modulo.mensagem_bloqueio = "Modulo encerrado pelo administrador."
+        self.modulo.save()
+        atividade = Atividade.objects.create(
+            cliente=self.cliente, aula=self.aula_1, tipo=Atividade.Tipo.TAREFA,
+            titulo="Atividade confidencial",
+        )
+        curso_url = reverse("ava:aluno_curso_detalhe", args=[self.curso.slug])
+        aula_url = reverse("ava:aluno_acessar_aula", args=[self.curso.slug, self.aula_1.pk])
+        atividade_url = reverse("ava:aluno_responder_atividade", args=[self.curso.slug, self.aula_1.pk, atividade.pk])
+        for method, url in [("get", aula_url), ("get", atividade_url), ("post", atividade_url)]:
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, follow=True)
+                self.assertEqual(response.redirect_chain[0][0], curso_url)
+                self.assertContains(response, self.modulo.mensagem_bloqueio)
+                self.assertNotContains(response, atividade.titulo)
+        self.assertFalse(AtividadeTentativa.objects.filter(atividade=atividade).exists())
+        self.assertFalse(ProgressoAula.objects.filter(matricula=self.matricula).exists())
+
+    def test_modulo_fechado_impede_marcar_conteudo_inclusive_htmx(self):
+        conteudo = ConteudoAula.objects.create(
+            cliente=self.cliente, aula=self.aula_1, tipo=ConteudoAula.Tipo.TEXTO, titulo="Texto",
+        )
+        self.modulo.acesso_bloqueado = True
+        self.modulo.save()
+        url = reverse("ava:aluno_marcar_conteudo", args=[conteudo.pk])
+        self.assertEqual(self.client.post(url).status_code, 302)
+        self.assertEqual(self.client.post(url, HTTP_HX_REQUEST="true").status_code, 403)
+        self.assertFalse(ProgressoService.marcar_conteudo_visualizado(self.user, conteudo.pk))
+        self.assertFalse(ProgressoConteudo.objects.filter(conteudo=conteudo).exists())
+
+    def test_modulo_fechado_bloqueia_arquivo_local_e_mostra_aviso_padrao(self):
+        arquivo = "ava/aulas/arquivos/material-fechado.pdf"
+        ConteudoAula.objects.create(
+            cliente=self.cliente, aula=self.aula_1, tipo=ConteudoAula.Tipo.PDF,
+            titulo="Material privado", arquivo=arquivo,
+        )
+        self.modulo.acesso_bloqueado = True
+        self.modulo.save()
+        response = self.client.get("/media/" + arquivo)
+        self.assertEqual(response.status_code, 403)
+        self.assertContains(response, "Este módulo está fechado.", status_code=403)
+        self.client.logout()
+        self.assertEqual(self.client.get("/media/" + arquivo).status_code, 403)
+
+    def test_admin_pode_visualizar_aula_de_modulo_fechado(self):
+        self.modulo.acesso_bloqueado = True
+        self.modulo.save()
+        self.user.role = User.Role.ADMIN_CLIENTE
+        self.user.save()
+        url = reverse("ava:aluno_acessar_aula", args=[self.curso.slug, self.aula_1.pk])
+        self.assertEqual(self.client.get(url).status_code, 200)
+
+        self.user.role = User.Role.REVISOR
+        self.user.save()
+        self.assertEqual(self.client.get(url).status_code, 302)
+        response = self.client.get(reverse("ava:aluno_curso_detalhe", args=[self.curso.slug]))
+        self.assertNotContains(response, self.aula_1.titulo)
+
     def test_get_atividade_envio_arquivo_nao_cria_tentativa_e_mostra_formulario(self):
         atividade = Atividade.objects.create(
             cliente=self.cliente,

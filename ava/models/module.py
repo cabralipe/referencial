@@ -14,6 +14,14 @@ class CursoModulo(TenantModel):
     titulo = models.CharField("Título", max_length=255)
     descricao = models.TextField("Descrição", blank=True)
     ordem = models.PositiveIntegerField("Ordem", default=0)
+    acesso_bloqueado = models.BooleanField(
+        "Módulo fechado?", default=False,
+        help_text="Fecha o acesso dos alunos a todas as aulas e atividades deste módulo.",
+    )
+    mensagem_bloqueio = models.TextField(
+        "Aviso de módulo fechado", blank=True,
+        help_text="Mensagem exibida aos alunos enquanto o módulo estiver fechado.",
+    )
     is_active = models.BooleanField("Público/Disponível?", default=True)
     
     pre_requisito_modulo = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name="modulos_dependentes", verbose_name="Módulo Pré-requisito")

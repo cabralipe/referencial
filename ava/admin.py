@@ -640,8 +640,8 @@ class CursoAdmin(AVAModelAdmin):
 @admin.register(CursoModulo)
 class CursoModuloAdmin(AVAModelAdmin):
     form = CursoModuloAdminForm
-    list_display = ("titulo", "curso", "ordem", "is_active", "data_liberacao_programada", "pre_requisito_modulo", "eixos_resumo")
-    list_filter = ("curso", "is_active", "data_liberacao_programada", "eixos")
+    list_display = ("titulo", "curso", "ordem", "is_active", "acesso_bloqueado", "data_liberacao_programada", "pre_requisito_modulo", "eixos_resumo")
+    list_filter = ("curso", "is_active", "acesso_bloqueado", "data_liberacao_programada", "eixos")
     search_fields = ("titulo", "curso__titulo")
     filter_horizontal = ("eixos",)
     inlines = [AulaInline]

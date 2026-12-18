@@ -136,10 +136,10 @@
                                 </div>
                                 <div>
                                     <h4 class="h6 fw-semibold mb-1 text-muted">Módulo {{ item.modulo.ordem }}: {{ item.modulo.titulo }}</h4>
-                                    {% if item.modulo.descricao %}
+                                    {% if item.modulo.descricao and not item.modulo.acesso_bloqueado %}
                                     <p class="small text-muted mb-1">{{ item.modulo.descricao }}</p>
                                     {% endif %}
-                                    <span class="badge text-bg-secondary fw-normal">
+                                    <span class="badge text-bg-secondary fw-normal text-wrap text-start" style="white-space: pre-line;" role="status">
                                         <i class="bi bi-clock me-1"></i>{{ item.motivo }}
                                     </span>
                                 </div>

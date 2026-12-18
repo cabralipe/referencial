@@ -202,6 +202,8 @@ class CourseCloneService:
                 descricao=modulo_origem.descricao,
                 ordem=modulo_origem.ordem,
                 is_active=modulo_origem.is_active,
+                acesso_bloqueado=modulo_origem.acesso_bloqueado,
+                mensagem_bloqueio=modulo_origem.mensagem_bloqueio,
                 data_liberacao_programada=modulo_origem.data_liberacao_programada,
                 eixos_restricao_roles=modulo_origem.eixos_restricao_roles,
             )

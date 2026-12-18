@@ -11,7 +11,7 @@ from ava.models import (
     ProgressoConteudo,
     ProgressoModulo,
 )
-from ava.services.access_control import user_can_access_activity, user_can_access_module_by_eixo
+from ava.services.access_control import module_is_closed_for_user, user_can_access_activity, user_can_access_module_by_eixo
 
 
 class ProgressoService:
@@ -29,6 +29,9 @@ class ProgressoService:
         estar satisfeitos.
         """
         if not modulo.is_active:
+            return False
+
+        if module_is_closed_for_user(matricula.aluno, modulo):
             return False
 
         if not user_can_access_module_by_eixo(matricula.aluno, modulo):
@@ -57,6 +60,9 @@ class ProgressoService:
             conteudo = ConteudoAula.objects.select_related("aula__modulo__curso").get(id=conteudo_id)
             matricula = MatriculaCurso.objects.get(curso=conteudo.aula.modulo.curso, aluno=aluno)
         except (ConteudoAula.DoesNotExist, MatriculaCurso.DoesNotExist):
+            return False
+
+        if module_is_closed_for_user(aluno, conteudo.aula.modulo):
             return False
 
         # Cria a árvore de progresso se não existir.

@@ -93,6 +93,14 @@ def module_requires_eixo(modulo: CursoModulo) -> bool:
     return modulo.eixos.exists()
 
 
+def module_is_closed_for_user(user, modulo: CursoModulo) -> bool:
+    return modulo.acesso_bloqueado and not user_bypasses_eixo_filter(user)
+
+
+def module_closed_message(modulo: CursoModulo) -> str:
+    return (modulo.mensagem_bloqueio or "").strip() or "Este módulo está fechado. Aguarde a liberação pelo administrador."
+
+
 def user_can_access_module_by_eixo(user, modulo: CursoModulo) -> bool:
     if not getattr(user, "is_authenticated", False):
         return not module_requires_eixo(modulo)
